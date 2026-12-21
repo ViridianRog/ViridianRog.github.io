@@ -326,6 +326,21 @@
     margin: -8px 0 12px;
   }
   #memory-text { text-align: left; }
+  /* Baixar imagem + Continuar lado a lado, sem apertar o cartão */
+  .memory-actions {
+    display: flex; gap: 10px; justify-content: center; align-items: stretch;
+    width: 100%;
+  }
+  .memory-actions .big-btn, .memory-actions .ghost-btn {
+    flex: 0 1 auto; min-width: 0; white-space: nowrap;
+  }
+  .memory-actions .ghost-btn { padding: 13px 22px; }
+  .memory-actions .big-btn:disabled,
+  .memory-actions .ghost-btn:disabled { opacity: .65; }
+  #memory-save-status {
+    font-weight: 700; color: #a93226; text-align: center;
+  }
+  #memory-save-status[hidden] { display: none; }
 
   /* ---------- Carta paginada ----------
      Páginas curtas e fonte que acompanha a altura da janela:
@@ -489,6 +504,14 @@
   }
   #overlay-memory .big-btn {
     padding: 12px 36px; min-height: clamp(46px, 7dvh, 54px);
+  }
+  #overlay-memory .memory-actions .big-btn { padding: 12px 30px; }
+  #overlay-memory .memory-actions .ghost-btn {
+    min-height: clamp(46px, 7dvh, 54px);
+  }
+  #overlay-memory #memory-save-status {
+    font-size: clamp(14px, 2.4dvh, 17px); line-height: 1.3;
+    margin: 0 0 clamp(8px, 1.5dvh, 12px);
   }
 
   /* Página final da carta (a foto): a moldura também encolhe antes
@@ -821,6 +844,13 @@
       font-size: clamp(14px, 4.4vw, 16.5px); line-height: 1.32; margin-bottom: 8px;
     }
     #overlay-memory .big-btn { font-size: 17px; padding: 9px 28px; min-height: 44px; }
+    #overlay-memory .memory-actions { gap: 8px; }
+    #overlay-memory .memory-actions .big-btn {
+      font-size: 16px; padding: 9px 16px; min-height: 44px;
+    }
+    #overlay-memory .memory-actions .ghost-btn {
+      font-size: 15px; padding: 9px 13px; min-height: 44px;
+    }
     #overlay-letter .card.letter-final .photo-frame { height: min(27dvh, 290px); margin-bottom: 8px; }
     .letter-nav { margin-top: 10px; row-gap: 5px; }
     .letter-nav .big-btn, .letter-nav .ghost-btn {
@@ -956,7 +986,11 @@
     <h2 id="memory-title"></h2>
     <p class="memory-date" id="memory-date"></p>
     <p id="memory-text"></p>
-    <button class="big-btn" id="btn-memory-continue" type="button">Continuar</button>
+    <p id="memory-save-status" role="status" hidden></p>
+    <div class="memory-actions">
+      <button class="ghost-btn" id="btn-memory-download" type="button">♥ Baixar imagem</button>
+      <button class="big-btn" id="btn-memory-continue" type="button">Continuar</button>
+    </div>
   </div>
 </div>
 
@@ -998,7 +1032,7 @@
      ou segurando o dedo, sem depender de download automático -->
 <div class="overlay" id="overlay-save">
   <div class="card" role="dialog" aria-modal="true" aria-labelledby="save-title">
-    <p class="kicker">Guardado no coração ♥</p>
+    <p class="kicker" id="save-kicker">Guardado no coração ♥</p>
     <h2 id="save-title">Guarde a cartinha</h2>
     <img id="save-img" decoding="async" alt="Cartinha final: foto de Lucas e Mari se beijando num mirante, com a legenda “Espero viver com você nesta vida e na próxima”, um coração e o casal sentado no banco">
     <p class="save-hint" id="save-hint">Toque em <strong>Baixar a imagem</strong> — ou <strong>segure a imagem</strong> e toque em <strong>Salvar imagem</strong>.</p>
@@ -2146,7 +2180,10 @@
     card.style.setProperty("--fit", String(scale));
   }
   function fitVisibleCard() {
-    var card = document.querySelector(".overlay.show .card");
+    /* a janela de salvar pode abrir sobre o cartão da lembrança:
+       quem se reajusta é a de cima (a última aberta no documento) */
+    var cards = document.querySelectorAll(".overlay.show .card");
+    var card = cards[cards.length - 1];
     if (card) fitCard(card.closest(".overlay"));
   }
   /* girar o celular, redimensionar a janela do PC ou a barra do
@@ -2179,6 +2216,11 @@
     $("memory-title").textContent = m.title;
     $("memory-date").textContent = m.date;
     $("memory-text").textContent = m.text;
+    $("memory-save-status").hidden = true;
+    $("memory-save-status").textContent = "";
+    $("btn-memory-download").disabled = false;
+    $("btn-memory-download").setAttribute("aria-label",
+      "Baixar imagem da lembrança " + (idx + 1) + ": " + m.title);
     var card = $("overlay-memory").querySelector(".card");
     card.scrollTop = 0;
     $("overlay-memory").classList.add("show");
@@ -2460,7 +2502,158 @@
     }
     return cv;
   }
+  /* "♥ Baixar imagem" de cada lembrança: mesma receita visual da
+     cartinha final (pergaminho, luzinhas, estrelinhas, moldura de
+     madeira e coração pixel), com a foto inteira em cima — nunca
+     cortando rostos, fundo desfocado nas sobras — e título, data e
+     texto completo embaixo. Largura 1080; a altura cresce com o
+     texto, quebrado em linhas pela medida real da fonte. */
+  function wrapCanvasText(c, text, maxWidth) {
+    var words = String(text).split(/\s+/), lines = [], line = "";
+    words.forEach(function (word) {
+      while (c.measureText(word).width > maxWidth && word.length > 1) {
+        var cut = word.length - 1;
+        while (cut > 1 && c.measureText(word.slice(0, cut)).width > maxWidth) cut--;
+        if (line) { lines.push(line); line = ""; }
+        lines.push(word.slice(0, cut));
+        word = word.slice(cut);
+      }
+      var trial = line ? line + " " + word : word;
+      if (line && c.measureText(trial).width > maxWidth) {
+        lines.push(line);
+        line = word;
+      } else {
+        line = trial;
+      }
+    });
+    if (line) lines.push(line);
+    return lines;
+  }
+  function buildMemoryCanvas(idx) {
+    var m = MEMORIES[idx];
+    var img = m.preloadedPhoto;
+    if (!img || !img.complete || !img.naturalWidth) return null;
+    var W = 1080;
+    var fx = 78, fy = 238, fw = W - 156, fh = 820;
+    var measure = document.createElement("canvas").getContext("2d");
+    measure.font = "700 38px 'Press Start 2P', 'Courier New', monospace";
+    var titleLines = wrapCanvasText(measure, m.title, W - 200);
+    measure.font = "500 43px 'Pixelify Sans', 'Trebuchet MS', sans-serif";
+    var textLines = wrapCanvasText(measure, m.text, W - 224);
+    var titleY = fy + fh + 80;
+    var dateY = titleY + (titleLines.length - 1) * 56 + 70;
+    var textY = dateY + 74;
+    var heartY = textY + (textLines.length - 1) * 60 + 60;
+    var H = heartY + 48 + 86;
+    var cv = document.createElement("canvas");
+    cv.width = W; cv.height = H;
+    var c = cv.getContext("2d");
+    /* pergaminho com linhas pautadas */
+    var bg = c.createLinearGradient(0, 0, 0, H);
+    bg.addColorStop(0, "#fffaf0"); bg.addColorStop(1, "#f7e3b8");
+    c.fillStyle = bg; c.fillRect(0, 0, W, H);
+    c.fillStyle = "rgba(160,110,50,.08)";
+    for (var ly = 26; ly < H; ly += 27) c.fillRect(0, ly, W, 3);
+    var glow = c.createRadialGradient(W / 2, H / 2, 200, W / 2, H / 2, 980);
+    glow.addColorStop(0, "rgba(160,110,50,0)");
+    glow.addColorStop(1, "rgba(160,110,50,.22)");
+    c.fillStyle = glow; c.fillRect(0, 0, W, H);
+    /* moldura de madeira do cartão */
+    c.strokeStyle = "#2a1a0e"; c.lineWidth = 10;
+    c.strokeRect(5, 5, W - 10, H - 10);
+    c.strokeStyle = "#6b4226"; c.lineWidth = 20;
+    c.strokeRect(20, 20, W - 40, H - 40);
+    c.strokeStyle = "#c9a227"; c.lineWidth = 5;
+    c.strokeRect(36, 36, W - 72, H - 72);
+    /* cordão de luzinhas no topo */
+    var bulbCols = ["#ff5d73", "#ffd166", "#4cc9f0", "#7bed9f"];
+    for (var bi = 0, bx = 76; bx < W - 60; bx += 52, bi++) {
+      c.beginPath();
+      c.arc(bx, 66, 11, 0, 6.283);
+      c.fillStyle = bulbCols[bi % 4]; c.fill();
+      c.beginPath();
+      c.arc(bx - 3.5, 62.5, 3.6, 0, 6.283);
+      c.fillStyle = "rgba(255,255,255,.75)"; c.fill();
+    }
+    /* estrelinhas douradas pixeladas */
+    function pixelStar(cx, cy, s) {
+      c.save(); c.translate(cx - 5.5 * s, cy - 5.5 * s); c.scale(s, s);
+      c.fillStyle = "#e8a13a";
+      c.beginPath();
+      c.moveTo(5, 0); c.lineTo(6, 0); c.lineTo(6, 3); c.lineTo(9, 3);
+      c.lineTo(9, 4); c.lineTo(7, 4); c.lineTo(7, 6); c.lineTo(9, 6);
+      c.lineTo(9, 9); c.lineTo(7, 9); c.lineTo(5, 7); c.lineTo(3, 9);
+      c.lineTo(1, 9); c.lineTo(1, 6); c.lineTo(3, 6); c.lineTo(3, 4);
+      c.lineTo(1, 4); c.lineTo(1, 3); c.lineTo(4, 3); c.lineTo(4, 0);
+      c.closePath(); c.fill(); c.restore();
+    }
+    pixelStar(W / 2 - 92, 128, 5.4);
+    pixelStar(W / 2, 128, 5.4);
+    pixelStar(W / 2 + 92, 128, 5.4);
+    c.textAlign = "center"; c.textBaseline = "middle";
+    try { c.letterSpacing = "5px"; } catch (e) {}
+    c.fillStyle = "#a93226";
+    c.font = "700 27px 'Press Start 2P', 'Courier New', monospace";
+    c.fillText("LEMBRANÇA " + (idx + 1) + " DE 5", W / 2, 196);
+    try { c.letterSpacing = "0px"; } catch (e) {}
+    /* foto inteira na moldura, fundo desfocado nas sobras */
+    c.save();
+    c.beginPath(); c.rect(fx, fy, fw, fh); c.clip();
+    c.fillStyle = "#dcebe2"; c.fillRect(fx, fy, fw, fh);
+    var cover = Math.max(fw / img.naturalWidth, fh / img.naturalHeight) * 1.12;
+    var cw = img.naturalWidth * cover, ch = img.naturalHeight * cover;
+    try { c.filter = "blur(26px) saturate(1.15)"; } catch (e) {}
+    c.globalAlpha = 0.88;
+    c.drawImage(img, fx + (fw - cw) / 2, fy + (fh - ch) / 2, cw, ch);
+    try { c.filter = "none"; } catch (e) {}
+    c.globalAlpha = 1;
+    var contain = Math.min(fw / img.naturalWidth, fh / img.naturalHeight);
+    var iw = img.naturalWidth * contain, ih = img.naturalHeight * contain;
+    c.drawImage(img, fx + (fw - iw) / 2, fy + (fh - ih) / 2, iw, ih);
+    c.restore();
+    c.strokeStyle = "#2a1a0e"; c.lineWidth = 7;
+    c.strokeRect(fx - 14, fy - 14, fw + 28, fh + 28);
+    c.strokeStyle = "#6b4226"; c.lineWidth = 15;
+    c.strokeRect(fx - 6, fy - 6, fw + 12, fh + 12);
+    c.strokeStyle = "#c9a227"; c.lineWidth = 4;
+    c.strokeRect(fx + 3, fy + 3, fw - 6, fh - 6);
+    /* título da lembrança embaixo da foto */
+    c.font = "700 38px 'Press Start 2P', 'Courier New', monospace";
+    titleLines.forEach(function (line, i) {
+      c.fillStyle = "rgba(201,162,39,.45)";
+      c.fillText(line, W / 2 + 4, titleY + i * 56 + 4);
+      c.fillStyle = "#173a2a";
+      c.fillText(line, W / 2, titleY + i * 56);
+    });
+    /* data e texto completo */
+    c.fillStyle = "#a93226";
+    c.font = "700 41px 'Pixelify Sans', 'Trebuchet MS', sans-serif";
+    c.fillText(m.date, W / 2, dateY);
+    c.fillStyle = "#33240f";
+    c.font = "500 43px 'Pixelify Sans', 'Trebuchet MS', sans-serif";
+    c.textAlign = "left";
+    textLines.forEach(function (line, i) {
+      c.fillText(line, 112, textY + i * 60);
+    });
+    /* coração pixelado assinando embaixo */
+    c.save(); c.translate(W / 2 - 4 * 8, heartY); c.scale(8, 8);
+    c.fillStyle = "#e0455a";
+    c.beginPath();
+    c.moveTo(1, 0); c.lineTo(3, 0); c.lineTo(3, 1); c.lineTo(4, 1);
+    c.lineTo(4, 0); c.lineTo(6, 0); c.lineTo(6, 1); c.lineTo(7, 1);
+    c.lineTo(7, 3); c.lineTo(6, 3); c.lineTo(6, 4); c.lineTo(5, 4);
+    c.lineTo(5, 5); c.lineTo(4, 5); c.lineTo(4, 6); c.lineTo(3, 6);
+    c.lineTo(3, 5); c.lineTo(2, 5); c.lineTo(2, 4); c.lineTo(1, 4);
+    c.lineTo(1, 3); c.lineTo(0, 3); c.lineTo(0, 1); c.lineTo(1, 1);
+    c.closePath(); c.fill(); c.restore();
+    return cv;
+  }
   var saveBlob = null, saveBlobUrl = null, saveFile = null, savingFinal = false;
+  /* o que a janelinha de salvar está guardando: a cartinha final
+     ou uma lembrança (e, nesse caso, fechar volta ao cartão dela) */
+  var saveContext = { kind: "final", idx: -1 };
+  var saveFilename = "cartinha-para-mari.png";
+  var saveShareTitle = "Cartinha para a Mari";
   /* espera a imagem (pré-carregada) terminar, sem travar para
      sempre se ela falhar: desenha com o que tiver */
   function whenImageReady(img) {
@@ -2485,11 +2678,33 @@
       window.matchMedia("(pointer: coarse)").matches) ||
       /iPhone|iPad|iPod/i.test(navigator.userAgent || ""));
   }
-  function showSaveSheet(url) {
-    $("overlay-letter").classList.remove("show");
+  function showSaveSheet(url, context) {
+    saveContext = context || { kind: "final", idx: -1 };
+    var isMemory = saveContext.kind === "memory";
+    var m = isMemory ? MEMORIES[saveContext.idx] : null;
+    saveFilename = isMemory ?
+      "lembranca-" + (saveContext.idx + 1) + "-mari.png" :
+      "cartinha-para-mari.png";
+    saveShareTitle = isMemory ?
+      "Lembrança " + (saveContext.idx + 1) + " para a Mari" :
+      "Cartinha para a Mari";
+    if (!isMemory) $("overlay-letter").classList.remove("show");
+    /* lembrança: o cartão dela continua aberto atrás da janelinha,
+       e fechar a janelinha volta para ele */
     state.mode = "save";
+    $("save-kicker").textContent = isMemory ?
+      "Lembrança " + (saveContext.idx + 1) + " de 5 ♥" :
+      "Guardado no coração ♥";
+    $("save-title").textContent = isMemory ?
+      "Guarde a lembrança" : "Guarde a cartinha";
     $("save-img").src = url;
+    $("save-img").alt = isMemory ?
+      "Imagem da lembrança " + (saveContext.idx + 1) + " (“" + m.title +
+        "”): " + m.alt + ", com o texto da lembrança embaixo" :
+      "Cartinha final: foto de Lucas e Mari se beijando num mirante, com a legenda “Espero viver com você nesta vida e na próxima”, um coração e o casal sentado no banco";
     $("save-download").href = url;
+    $("save-download").download = saveFilename;
+    $("btn-save-continue").textContent = isMemory ? "Voltar ♥" : "Continuar ♥";
     /* Três caminhos, corretos também em hospedagem comum
        (GitHub Pages/Vercel, sem iframe): no celular o botão
        principal é o compartilhar do sistema com o arquivo (salva
@@ -2501,7 +2716,7 @@
     saveFile = null;
     try {
       if (saveBlob && navigator.canShare && window.File) {
-        var file = new File([saveBlob], "cartinha-para-mari.png",
+        var file = new File([saveBlob], saveFilename,
           { type: "image/png" });
         if (navigator.canShare({ files: [file] })) saveFile = file;
       }
@@ -2532,7 +2747,9 @@
       shareBtn.className = "ghost-btn";
       contBtn.className = "ghost-btn";
       $("save-hint").innerHTML =
-        "Clique em <strong>Baixar a imagem</strong> para guardar a cartinha — ou clique com o botão direito na imagem e escolha <strong>Salvar imagem como</strong>.";
+        "Clique em <strong>Baixar a imagem</strong> para guardar " +
+        (isMemory ? "a lembrança" : "a cartinha") +
+        " — ou clique com o botão direito na imagem e escolha <strong>Salvar imagem como</strong>.";
     }
     $("overlay-save").classList.add("show");
     fitCard($("overlay-save"));
@@ -2543,11 +2760,19 @@
     /* folga para um download recém-tocado terminar antes de
        revogar a URL do blob */
     scheduleRevoke(saveBlobUrl, 30000);
-    showEnd();
+    if (saveContext.kind === "memory") {
+      /* volta ao cartão da lembrança, que ficou aberto atrás */
+      state.mode = "memory";
+      fitCard($("overlay-memory"));
+      $("btn-memory-download").focus({ preventScroll: true });
+    } else {
+      showEnd();
+    }
   }
-  function finishSave(cv, blob) {
+  function finishSave(cv, blob, context) {
     savingFinal = false;
     $("btn-letter-next").disabled = false;
+    $("btn-memory-download").disabled = false;
     var url = null;
     try {
       if (blob && window.URL && URL.createObjectURL) {
@@ -2557,12 +2782,52 @@
     if (!url && cv) {
       try { url = cv.toDataURL("image/png"); } catch (e) {}
     }
-    if (!url) { showEnd(); return; } /* nunca trava o fim do jogo */
+    if (!url) {
+      if (context && context.kind === "memory") {
+        /* falha visível no próprio cartão, sem fechar a lembrança */
+        var status = $("memory-save-status");
+        status.textContent =
+          "Não deu para gerar a imagem agora — toque em Baixar imagem para tentar de novo ♥";
+        status.hidden = false;
+        fitCard($("overlay-memory"));
+        $("btn-memory-download").focus({ preventScroll: true });
+      } else {
+        showEnd(); /* nunca trava o fim do jogo */
+      }
+      return;
+    }
     saveBlob = blob;
     saveBlobUrl = url;
     /* PC e celular: janelinha com a imagem e o botão real de
-       download; a tela final só vem pelo Continuar */
-    showSaveSheet(url);
+       download; a tela final (ou o cartão) só vem pelo botão dela */
+    showSaveSheet(url, context);
+  }
+  function saveMemoryPhoto() {
+    if (savingFinal || state.mode !== "memory") return;
+    var idx = state.lastMemoryIdx;
+    if (idx < 0 || idx >= MEMORIES.length) return;
+    savingFinal = true;
+    $("btn-memory-download").disabled = true;
+    $("memory-save-status").hidden = true;
+    var context = { kind: "memory", idx: idx };
+    var fontsReady = (document.fonts && document.fonts.ready) ?
+      Promise.race([document.fonts.ready,
+        new Promise(function (r) { setTimeout(r, 1500); })]) :
+      Promise.resolve();
+    Promise.all([whenImageReady(MEMORIES[idx].preloadedPhoto),
+      fontsReady]).then(function () {
+      var cv = null;
+      try { cv = buildMemoryCanvas(idx); } catch (e) {}
+      if (!cv) { finishSave(null, null, context); return; }
+      if (cv.toBlob) {
+        try {
+          cv.toBlob(function (blob) { finishSave(cv, blob, context); },
+            "image/png");
+        } catch (e) { finishSave(cv, null, context); }
+      } else {
+        finishSave(cv, null, context);
+      }
+    }).catch(function () { finishSave(null, null, context); });
   }
   function saveFinalPhoto() {
     if (savingFinal) return;
@@ -2696,6 +2961,8 @@
       else if (state.mode === "memory" && e.code !== "Enter") { closeMemory(); e.preventDefault(); }
     }
     if (e.code === "Escape" && state.mode === "memory") closeMemory();
+    if (e.code === "Escape" && state.mode === "save" &&
+        saveContext.kind === "memory") closeSaveSheet();
     if (e.code === "Escape" && state.mode === "telescope") closeTelescope();
   });
   window.addEventListener("keyup", function (e) {
@@ -2774,6 +3041,7 @@
   $("btn-play").addEventListener("click", startGame);
   $("btn-replay").addEventListener("click", startGame);
   $("btn-memory-continue").addEventListener("click", closeMemory);
+  $("btn-memory-download").addEventListener("click", saveMemoryPhoto);
   $("btn-telescope-close").addEventListener("click", closeTelescope);
   $("btn-arrow").addEventListener("click", function () {
     helpArrow = !helpArrow;
@@ -2794,7 +3062,7 @@
     if (!saveFile || !navigator.share) return;
     var p;
     try {
-      p = navigator.share({ files: [saveFile], title: "Cartinha para a Mari" });
+      p = navigator.share({ files: [saveFile], title: saveShareTitle });
     } catch (e) { p = null; }
     if (p && p.catch) p.catch(function (err) {
       /* cancelar a folhinha não é erro; qualquer outra falha cai
